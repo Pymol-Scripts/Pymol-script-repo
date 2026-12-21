@@ -123,7 +123,8 @@ def _wait(label, function, *args):
         return result.result()
     finally:
         timer.stop()
-        dialog.deleteLater()
+        timer.timeout.disconnect()
+        del dialog  # Release the Qt window before PyMOL can exit.
         pool.shutdown(wait=False)
 
 
