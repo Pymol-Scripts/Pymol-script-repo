@@ -1,4 +1,4 @@
-# Version: 1.0
+# Version: 1.1
 # Author: Vinicius Contessoto
 # License: MIT
 # URL: https://github.com/contessoto/cndb-viewers
@@ -38,7 +38,9 @@ def _platform():
         return 'macos-arm64'
     if sys.platform == 'linux' and cpu == 'x86_64':
         return 'linux-x86_64'
-    raise ValueError('Available for macOS 15+ on Apple Silicon and Ubuntu 24.04 x86-64.')
+    if sys.platform == 'win32' and cpu in ('amd64', 'x86_64') and sys.maxsize > 2**32:
+        return 'windows-x86_64'
+    raise ValueError('Available for Windows x86-64, macOS 15+ on Apple Silicon and Ubuntu 24.04 x86-64.')
 
 
 def _read(url, limit):
@@ -84,7 +86,8 @@ def _check_package(path, tag):
             if not name.startswith('cndb_viewer/') or '..' in name.split('/') or '\\' in name:
                 raise ValueError('Unexpected path inside the CNDB archive.')
         base = 'cndb_viewer/cndb_viewers/'
-        for part in ('__init__.py', 'pm.py', 'reader.py', 'panel.py', 'bin/cndb-worker'):
+        worker = 'bin/cndb-worker.exe' if sys.platform == 'win32' else 'bin/cndb-worker'
+        for part in ('__init__.py', 'pm.py', 'reader.py', 'panel.py', worker):
             if base + part not in names or not archive.getinfo(base + part).file_size:
                 raise ValueError('Incomplete CNDB package. Missing ' + part)
         entry = archive.read('cndb_viewer/__init__.py')
@@ -285,3 +288,26 @@ def test_cndb_install_rejects_incomplete_zip(tmp_path):
         archive.writestr('cndb_viewer/__init__.py', '# Version: 1.0.0\n')
     with pytest.raises(ValueError, match='Incomplete'):
         _check_package(path, 'v1.0.0')
+
+
+def test_cndb_install_windows(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    monkeypatch.setattr(platform, 'machine', lambda: 'AMD64')
+    monkeypatch.setattr(sys, 'version_info', (3, 12))
+    monkeypatch.setattr(sys, 'maxsize', 2**63 - 1)
+    assert _platform() == 'windows-x86_64'
+    path = tmp_path / 'cndb_viewer-windows-x86_64.zip'
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('cndb_viewer/__init__.py', '# Version: 0.1.3\n')
+        for name in ('__init__.py', 'pm.py', 'reader.py', 'panel.py', 'bin/cndb-worker'):
+            archive.writestr('cndb_viewer/cndb_viewers/' + name, b'example')
+    with pytest.raises(ValueError, match='cndb-worker.exe'):
+        _check_package(path, 'v0.1.3')
+    with zipfile.ZipFile(path, 'a') as archive:
+        archive.writestr('cndb_viewer/cndb_viewers/bin/cndb-worker.exe', b'example')
+    _check_package(path, 'v0.1.3')
+    monkeypatch.setattr(platform, 'machine', lambda: 'ARM64')
+    with pytest.raises(ValueError, match='Available for'):
+        _platform()
